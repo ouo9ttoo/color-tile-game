@@ -1,0 +1,101 @@
+<!doctype html>
+<html lang="zh-Hant">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>4×4 彩色拼圖｜手動移動／自動計分</title>
+<style>
+*{box-sizing:border-box}
+body{font-family:system-ui,-apple-system,"Noto Sans TC",sans-serif;background:#111;color:#fff;margin:0;padding:20px}
+.wrap{max-width:920px;margin:auto}.panel{background:#1b1b1b;border:1px solid #333;border-radius:18px;padding:20px;box-shadow:0 14px 40px rgba(0,0,0,.3)}
+h1{margin:0 0 8px;font-size:clamp(1.5rem,4vw,2.3rem)}.note{color:#bbb;line-height:1.6}
+.board{display:grid;grid-template-columns:repeat(4,1fr);gap:6px;background:#777;padding:7px;width:min(88vw,560px);aspect-ratio:1;margin:18px auto;border-radius:12px}
+.tile{border:2px solid #222;display:grid;grid-template-columns:1fr 1fr;grid-template-rows:1fr 1fr;gap:2px;cursor:pointer;transition:transform .15s ease}.tile:hover{transform:scale(.985)}.blank{background:#fff;cursor:default}
+.info{display:flex;gap:10px;flex-wrap:wrap;justify-content:center;margin:14px 0}.badge{background:#252525;border:1px solid #444;border-radius:12px;padding:9px 13px}
+.scorebox{background:#242424;border-left:5px solid #888;padding:14px 16px;border-radius:12px;margin:14px 0}.score-main{font-size:1.35rem;font-weight:700;margin-bottom:5px}.score-detail{color:#ccc;line-height:1.7}
+button{padding:10px 15px;border:1px solid #555;border-radius:12px;background:#292929;color:#fff;font-size:1rem;cursor:pointer}button:hover{background:#3a3a3a}.controls{display:flex;justify-content:center;gap:10px;flex-wrap:wrap}
+.board-picker{display:flex;justify-content:center;gap:10px;flex-wrap:wrap;margin:14px 0}.board-picker button.active{background:#eee;color:#111;border-color:#fff;font-weight:700}
+.legend{display:flex;justify-content:center;gap:14px;flex-wrap:wrap;margin-top:16px;color:#ccc}.dot{display:inline-block;width:13px;height:13px;border-radius:3px;margin-right:5px;vertical-align:-1px}
+</style>
+</head>
+<body>
+<div class="wrap"><div class="panel">
+  <h1>4×4 彩色拼圖｜手動移動／自動計分</h1>
+  <p class="note">點擊與白色空格上下或左右相鄰的色塊即可移動。系統會計算每種顏色最大的相連區域，並將最高的兩種顏色分數相加。</p>
+  <div class="info"><span id="moves" class="badge">移動次數：0</span><span id="timer" class="badge">時間：00:00</span><span id="blankPos" class="badge">空格位置：</span></div>
+  <div id="scoreBox" class="scorebox"><div id="scoreMain" class="score-main"></div><div id="scoreDetail" class="score-detail"></div></div>
+  <div class="board-picker"><button id="board1Button" type="button" onclick="selectBoard(1)">棋盤一</button><button id="board2Button" type="button" onclick="selectBoard(2)">棋盤二</button></div>
+  <div id="board" class="board"></div>
+  <div class="controls"><button type="button" onclick="undoMove()">上一步</button><button type="button" onclick="resetGame()">重新開始</button></div>
+  <div class="legend"><span><i class="dot" style="background:#ef2f45"></i>紅</span><span><i class="dot" style="background:#ffd83d"></i>黃</span><span><i class="dot" style="background:#72be58"></i>綠</span><span><i class="dot" style="background:#3f97d6"></i>藍</span></div>
+</div></div>
+<script>
+const colors={R:"#ef2f45",B:"#3f97d6",Y:"#ffd83d",G:"#72be58"};
+const names={R:"紅",Y:"黃",G:"綠",B:"藍"};
+const tiles=[
+[['R','B'],['B','Y']],[['R','B'],['Y','G']],[['B','G'],['G','Y']],[['Y','G'],['R','Y']],
+[['R','G'],['B','Y']],[['G','Y'],['Y','R']],[['G','R'],['B','G']],[['R','Y'],['B','Y']],
+[['B','Y'],['Y','G']],[['Y','R'],['Y','B']],[['B','R'],['G','B']],[['B','Y'],['R','G']],
+[['Y','Y'],['G','B']],[['Y','B'],['G','G']],[['G','B'],['G','R']]
+];
+const starts={
+  1:[0,1,-1,2,3,4,5,6,7,8,9,10,11,12,13,14],
+  2:[12,2,-1,11,7,6,8,4,10,5,9,13,1,3,14,0]
+};
+let currentBoard=1;
+let state=[...starts[currentBoard]],moves=0,history=[];
+let elapsedSeconds=0,timerId=null;
+function updateTimer(){
+  const minutes=String(Math.floor(elapsedSeconds/60)).padStart(2,"0");
+  const seconds=String(elapsedSeconds%60).padStart(2,"0");
+  document.getElementById("timer").textContent=`時間：${minutes}:${seconds}`;
+}
+function startTimer(){
+  if(timerId!==null)return;
+  timerId=setInterval(()=>{elapsedSeconds++;updateTimer();},1000);
+}
+function resetTimer(){
+  if(timerId!==null){clearInterval(timerId);timerId=null;}
+  elapsedSeconds=0;
+  updateTimer();
+}
+function expandedGrid(){
+  const grid=Array.from({length:8},()=>Array(8).fill("W"));
+  state.forEach((id,pos)=>{if(id===-1)return;const br=Math.floor(pos/4),bc=pos%4,t=tiles[id];for(let r=0;r<2;r++)for(let c=0;c<2;c++)grid[br*2+r][bc*2+c]=t[r][c];});
+  return grid;
+}
+function largestComponent(grid,color){
+  const seen=new Set();let best=0;
+  for(let r=0;r<8;r++)for(let c=0;c<8;c++){
+    const key=r+","+c;if(grid[r][c]!==color||seen.has(key))continue;
+    let count=0;const stack=[[r,c]];seen.add(key);
+    while(stack.length){const [x,y]=stack.pop();count++;for(const [dx,dy] of [[1,0],[-1,0],[0,1],[0,-1]]){const nx=x+dx,ny=y+dy,nk=nx+","+ny;if(nx>=0&&nx<8&&ny>=0&&ny<8&&grid[nx][ny]===color&&!seen.has(nk)){seen.add(nk);stack.push([nx,ny]);}}}
+    best=Math.max(best,count);
+  }
+  return best;
+}
+function calculateScore(){
+  const grid=expandedGrid();const scores={R:largestComponent(grid,"R"),Y:largestComponent(grid,"Y"),G:largestComponent(grid,"G"),B:largestComponent(grid,"B")};
+  const ranked=Object.entries(scores).sort((a,b)=>b[1]-a[1]);const total=ranked[0][1]+ranked[1][1];
+  document.getElementById("scoreMain").textContent=`最高兩色：${names[ranked[0][0]]} ${ranked[0][1]}、${names[ranked[1][0]]} ${ranked[1][1]}，總分 ${total}`;
+  document.getElementById("scoreDetail").textContent=`紅 ${scores.R}｜黃 ${scores.Y}｜綠 ${scores.G}｜藍 ${scores.B}`;
+}
+function render(){
+  const board=document.getElementById("board");board.innerHTML="";const blank=state.indexOf(-1);
+  document.getElementById("board1Button").classList.toggle("active",currentBoard===1);
+  document.getElementById("board2Button").classList.toggle("active",currentBoard===2);
+  document.getElementById("blankPos").textContent=`空格位置：第 ${Math.floor(blank/4)+1} 列、第 ${blank%4+1} 欄`;
+  document.getElementById("moves").textContent=`移動次數：${moves}`;
+  state.forEach((id,pos)=>{const tile=document.createElement("div");if(id===-1){tile.className="tile blank";}else{tile.className="tile";for(let r=0;r<2;r++)for(let c=0;c<2;c++){const cell=document.createElement("div");cell.style.background=colors[tiles[id][r][c]];tile.appendChild(cell);}tile.onclick=()=>move(pos);}board.appendChild(tile);});
+  calculateScore();
+}
+function adjacent(a,b){const ar=Math.floor(a/4),ac=a%4,br=Math.floor(b/4),bc=b%4;return Math.abs(ar-br)+Math.abs(ac-bc)===1;}
+function move(pos){const blank=state.indexOf(-1);if(!adjacent(pos,blank))return;startTimer();history.push([...state]);[state[pos],state[blank]]=[state[blank],state[pos]];moves++;render();}
+function undoMove(){if(history.length===0)return;state=history.pop();moves=Math.max(0,moves-1);render();}
+function selectBoard(boardNumber){currentBoard=boardNumber;resetGame();}
+function resetGame(){state=[...starts[currentBoard]];moves=0;history=[];resetTimer();render();}
+updateTimer();
+render();
+</script>
+</body>
+</html>
